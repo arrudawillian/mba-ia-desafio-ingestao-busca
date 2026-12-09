@@ -1,3 +1,14 @@
+"""Semantic search and RAG prompt chain backed by PGVector."""
+
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import PromptTemplate
+from langchain_core.runnables import RunnableLambda
+
+try:
+    from config import get_llm, get_vector_store
+except ImportError:
+    from src.config import get_llm, get_vector_store
+
 PROMPT_TEMPLATE = """
 CONTEXTO:
 {contexto}
@@ -25,5 +36,30 @@ PERGUNTA DO USUÁRIO:
 RESPONDA A "PERGUNTA DO USUÁRIO"
 """
 
+TOP_K = 10
+
+
 def search_prompt(question=None):
-    pass
+    """Build the RAG chain or execute a single question against the vector store."""
+    try:
+        vector_store = get_vector_store()
+        llm = get_llm()
+    except Exception as exc:
+        print(f"Erro ao inicializar busca semântica: {exc}")
+        return None
+
+    prompt = PromptTemplate.from_template(PROMPT_TEMPLATE)
+    llm_chain = prompt | llm | StrOutputParser()
+
+    def _answer_question(user_question: str) -> str:
+        results = vector_store.similarity_search_with_score(user_question, k=TOP_K)
+        context = "\n\n".join(doc.page_content for doc, _ in results)
+        response = llm_chain.invoke({"contexto": context, "pergunta": user_question})
+        return response.strip()
+
+    chain = RunnableLambda(_answer_question)
+
+    if question is not None:
+        return chain.invoke(question)
+
+    return chain
